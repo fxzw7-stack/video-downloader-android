@@ -1,5 +1,6 @@
 package com.learning.videodownloader.ui.screens
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,15 +15,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material3.AlertDialog
@@ -30,10 +34,12 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import com.learning.videodownloader.data.ActiveDownload
 import com.learning.videodownloader.data.DownloadRecord
 import com.learning.videodownloader.data.DownloadStatus
+import com.learning.videodownloader.data.HistoryFilter
 import com.learning.videodownloader.util.FileUtils
 import java.io.File
 import java.text.SimpleDateFormat
@@ -62,6 +69,10 @@ import java.util.Locale
 fun HistoryScreen(
     activeDownloads: List<ActiveDownload>,
     records: List<DownloadRecord>,
+    searchQuery: String,
+    selectedFilter: HistoryFilter,
+    onSearchQueryChange: (String) -> Unit,
+    onFilterSelect: (HistoryFilter) -> Unit,
     onCancelDownload: (String) -> Unit,
     onDeleteRecord: (DownloadRecord, Boolean) -> Unit,
     onClearAll: () -> Unit,
@@ -71,92 +82,143 @@ fun HistoryScreen(
     var pendingDelete by remember { mutableStateOf<DownloadRecord?>(null) }
     var showClearDialog by remember { mutableStateOf(false) }
 
-    if (activeDownloads.isEmpty() && records.isEmpty()) {
-        Box(
-            modifier = modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
+    val hasActiveFilter = searchQuery.isNotBlank() || selectedFilter != HistoryFilter.ALL
+
+    Column(modifier = modifier.fillMaxSize()) {
+        // Room-powered Search & Filter Header
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(24.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.FolderOpen,
-                    contentDescription = null,
-                    modifier = Modifier.size(56.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                )
-                Text(
-                    text = "No downloads yet",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = "Paste a video link in the Download tab to get started.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-        return
-    }
-
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        if (activeDownloads.isNotEmpty()) {
-            item(key = "active_header") {
-                Text(
-                    text = "Active (${activeDownloads.size})",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-            items(activeDownloads, key = { "active_${it.id}" }) { download ->
-                ActiveDownloadCard(
-                    download = download,
-                    onCancel = { onCancelDownload(download.id) }
-                )
-            }
-        }
-
-        if (records.isNotEmpty()) {
-            item(key = "history_header") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = if (activeDownloads.isNotEmpty()) 8.dp else 0.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "History (${records.size})",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    TextButton(onClick = { showClearDialog = true }) {
-                        Icon(
-                            Icons.Default.DeleteSweep,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text("Clear")
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchQueryChange,
+                placeholder = { Text("Search downloads...") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { onSearchQueryChange("") }) {
+                            Icon(Icons.Default.Clear, contentDescription = "Clear search")
+                        }
                     }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                HistoryFilter.entries.forEach { filter ->
+                    FilterChip(
+                        selected = selectedFilter == filter,
+                        onClick = { onFilterSelect(filter) },
+                        label = { Text(filter.label) }
+                    )
                 }
             }
+        }
 
-            items(records, key = { it.id }) { record ->
-                HistoryRecordCard(
-                    record = record,
-                    onOpen = { record.filePath?.let { FileUtils.openFile(context, it) } },
-                    onShare = { record.filePath?.let { FileUtils.shareFile(context, it) } },
-                    onDelete = { pendingDelete = record }
-                )
+        if (activeDownloads.isEmpty() && records.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(24.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FolderOpen,
+                        contentDescription = null,
+                        modifier = Modifier.size(56.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                    )
+                    Text(
+                        text = if (hasActiveFilter) "No matching downloads" else "No downloads yet",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = if (hasActiveFilter) {
+                            "Try a different search term or filter."
+                        } else {
+                            "Paste a video link in the Download tab to get started."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (activeDownloads.isNotEmpty()) {
+                    item(key = "active_header") {
+                        Text(
+                            text = "Active (${activeDownloads.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    items(activeDownloads, key = { "active_${it.id}" }) { download ->
+                        ActiveDownloadCard(
+                            download = download,
+                            onCancel = { onCancelDownload(download.id) }
+                        )
+                    }
+                }
+
+                if (records.isNotEmpty()) {
+                    item(key = "history_header") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = if (activeDownloads.isNotEmpty()) 8.dp else 0.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "History (${records.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            TextButton(onClick = { showClearDialog = true }) {
+                                Icon(
+                                    Icons.Default.DeleteSweep,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("Clear")
+                            }
+                        }
+                    }
+
+                    items(records, key = { it.id }) { record ->
+                        HistoryRecordCard(
+                            record = record,
+                            onOpen = { record.filePath?.let { FileUtils.openFile(context, it) } },
+                            onShare = { record.filePath?.let { FileUtils.shareFile(context, it) } },
+                            onDelete = { pendingDelete = record }
+                        )
+                    }
+                }
             }
         }
     }
@@ -211,7 +273,7 @@ fun HistoryScreen(
             onDismissRequest = { showClearDialog = false },
             title = { Text("Clear History?") },
             text = {
-                Text("This clears the history list only. Your downloaded files in Downloads/VideoDownloader will stay safe.")
+                Text("This clears the history database only. Your downloaded files in Downloads/VideoDownloader will stay safe.")
             },
             confirmButton = {
                 TextButton(

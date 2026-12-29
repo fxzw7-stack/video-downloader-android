@@ -8,13 +8,19 @@ import com.learning.videodownloader.VideoDownloaderApp
 import com.learning.videodownloader.data.ActiveDownload
 import com.learning.videodownloader.data.DownloadQuality
 import com.learning.videodownloader.data.DownloadRecord
+import com.learning.videodownloader.data.HistoryFilter
 import com.learning.videodownloader.data.VideoMetadata
 import com.learning.videodownloader.download.DownloadService
 import com.yausername.youtubedl_android.YoutubeDL
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -44,7 +50,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val engineReady: StateFlow<Boolean> = app.engineReady
     val engineError: StateFlow<String?> = app.engineError
     val activeDownloads: StateFlow<List<ActiveDownload>> = DownloadService.activeDownloads
-    val historyRecords: StateFlow<List<DownloadRecord>> = historyStore.records
+
+    private val _historySearchQuery = MutableStateFlow("")
+    val historySearchQuery: StateFlow<String> = _historySearchQuery.asStateFlow()
+
+    private val _historyFilter = MutableStateFlow(HistoryFilter.ALL)
+    val historyFilter: StateFlow<HistoryFilter> = _historyFilter.asStateFlow()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val historyRecords: StateFlow<List<DownloadRecord>> = combine(
+        _historySearchQuery,
+        _historyFilter
+    ) { query, filter -> query to filter }
+        .flatMapLatest { (query, filter) ->
+            historyStore.observeFiltered(query, filter)
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList()
+        )
+
+    fun onHistorySearchChanged(query: String) {
+        _historySearchQuery.value = query
+    }
+
+    fun onHistoryFilterSelected(filter: HistoryFilter) {
+        _historyFilter.value = filter
+    }
 
     private val _uiState = MutableStateFlow(DownloadScreenState())
     val uiState: StateFlow<DownloadScreenState> = _uiState.asStateFlow()

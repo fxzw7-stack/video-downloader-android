@@ -108,6 +108,8 @@ private fun VideoDownloaderRoot(
     val engineError by viewModel.engineError.collectAsState()
     val activeDownloads by viewModel.activeDownloads.collectAsState()
     val historyRecords by viewModel.historyRecords.collectAsState()
+    val historySearchQuery by viewModel.historySearchQuery.collectAsState()
+    val historyFilter by viewModel.historyFilter.collectAsState()
 
     var selectedTab by remember { mutableIntStateOf(0) }
 
@@ -189,6 +191,10 @@ private fun VideoDownloaderRoot(
             1 -> HistoryScreen(
                 activeDownloads = activeDownloads,
                 records = historyRecords,
+                searchQuery = historySearchQuery,
+                selectedFilter = historyFilter,
+                onSearchQueryChange = viewModel::onHistorySearchChanged,
+                onFilterSelect = viewModel::onHistoryFilterSelected,
                 onCancelDownload = viewModel::cancelDownload,
                 onDeleteRecord = viewModel::deleteHistoryItem,
                 onClearAll = viewModel::clearAllHistory,

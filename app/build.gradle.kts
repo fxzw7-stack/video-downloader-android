@@ -3,6 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
+    id("com.google.devtools.ksp")
 }
 
 android {
@@ -85,6 +86,12 @@ dependencies {
 
     // Image loading for video thumbnails
     implementation("io.coil-kt:coil-compose:2.7.0")
+
+    // Room Database (SQLite) for download history with reactive Flow queries
+    val roomVersion = "2.6.1"
+    implementation("androidx.room:room-runtime:$roomVersion")
+    implementation("androidx.room:room-ktx:$roomVersion")
+    ksp("androidx.room:room-compiler:$roomVersion")
 
     // yt-dlp + FFmpeg wrapper for Android (https://github.com/yausername/youtubedl-android)
     val youtubedlAndroid = "0.18.1"

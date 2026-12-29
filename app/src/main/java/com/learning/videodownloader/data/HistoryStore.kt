@@ -2,77 +2,101 @@ package com.learning.videodownloader.data
 
 import android.content.Context
 import android.util.Log
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.serialization.encodeToString
+import com.learning.videodownloader.data.db.AppDatabase
+import com.learning.videodownloader.data.db.toEntity
+import com.learning.videodownloader.data.db.toRecord
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import java.io.File
 
 /**
- * Lightweight persistent store for download history using a JSON file in app internal storage.
+ * Filter chips shown on the History screen.
+ */
+enum class HistoryFilter(val label: String) {
+    ALL("All"),
+    COMPLETED("Completed"),
+    FAILED("Failed"),
+    AUDIO("Audio (MP3)")
+}
+
+/**
+ * Repository wrapping Room Database (`DownloadDao`) for download history.
  *
- * Educational note:
- * For larger apps with complex queries/filtering, you'd typically use Room (SQLite).
- * Using kotlinx.serialization + a StateFlow here keeps the code simple, readable,
- * and reactive in Jetpack Compose without extra annotation-processor setup.
+ * Also performs a one-time automatic migration if an older `download_history.json`
+ * file exists from v1.0.0 / v1.1.0, so existing users keep their history.
  */
 class HistoryStore(context: Context) {
 
-    private val json = Json {
-        prettyPrint = true
-        ignoreUnknownKeys = true
+    private val dao = AppDatabase.getInstance(context).downloadDao()
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val legacyJsonFile = File(context.filesDir, "download_history.json")
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    val records: Flow<List<DownloadRecord>> = dao.observeAll()
+        .map { list -> list.map { it.toRecord() } }
+
+    init {
+        migrateLegacyJsonIfNeeded()
     }
 
-    private val historyFile = File(context.filesDir, "download_history.json")
-    private val lock = Any()
+    fun observeFiltered(
+        query: String,
+        filter: HistoryFilter
+    ): Flow<List<DownloadRecord>> {
+        val statusFilter = when (filter) {
+            HistoryFilter.COMPLETED -> DownloadStatus.COMPLETED
+            HistoryFilter.FAILED -> DownloadStatus.FAILED
+            HistoryFilter.ALL, HistoryFilter.AUDIO -> null
+        }
+        val audioOnly = filter == HistoryFilter.AUDIO
 
-    private val _records = MutableStateFlow<List<DownloadRecord>>(loadFromDisk())
-    val records: StateFlow<List<DownloadRecord>> = _records.asStateFlow()
+        return dao.observeFiltered(
+            query = query.trim(),
+            status = statusFilter,
+            audioOnly = audioOnly
+        ).map { list -> list.map { it.toRecord() } }
+    }
 
     fun addOrUpdate(record: DownloadRecord) {
-        synchronized(lock) {
-            val updated = buildList {
-                add(record)
-                addAll(_records.value.filterNot { it.id == record.id })
-            }
-            _records.value = updated
-            saveToDisk(updated)
+        ioScope.launch {
+            dao.upsert(record.toEntity())
         }
     }
 
     fun remove(id: String) {
-        synchronized(lock) {
-            val updated = _records.value.filterNot { it.id == id }
-            _records.value = updated
-            saveToDisk(updated)
+        ioScope.launch {
+            dao.deleteById(id)
         }
     }
 
     fun clearAll() {
-        synchronized(lock) {
-            _records.value = emptyList()
-            saveToDisk(emptyList())
+        ioScope.launch {
+            dao.clearAll()
         }
     }
 
-    private fun loadFromDisk(): List<DownloadRecord> {
-        return try {
-            if (!historyFile.exists()) return emptyList()
-            val text = historyFile.readText()
-            if (text.isBlank()) return emptyList()
-            json.decodeFromString<List<DownloadRecord>>(text)
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to read history file", e)
-            emptyList()
-        }
-    }
-
-    private fun saveToDisk(list: List<DownloadRecord>) {
-        try {
-            historyFile.writeText(json.encodeToString(list))
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to write history file", e)
+    private fun migrateLegacyJsonIfNeeded() {
+        if (!legacyJsonFile.exists()) return
+        ioScope.launch {
+            try {
+                val text = legacyJsonFile.readText()
+                if (text.isNotBlank()) {
+                    val legacyRecords = json.decodeFromString<List<DownloadRecord>>(text)
+                    if (legacyRecords.isNotEmpty()) {
+                        dao.insertAllIgnore(legacyRecords.map { it.toEntity() })
+                    }
+                }
+                legacyJsonFile.delete()
+                Log.i(TAG, "Migrated legacy JSON history to Room database")
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to migrate legacy JSON history", e)
+            }
         }
     }
 
