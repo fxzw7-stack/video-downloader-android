@@ -27,7 +27,6 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -35,14 +34,15 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.learning.videodownloader.data.ActiveDownload
 import com.learning.videodownloader.data.DownloadQuality
+import com.learning.videodownloader.data.DownloadStage
 import com.learning.videodownloader.data.VideoMetadata
 import com.learning.videodownloader.ui.DownloadScreenState
 import com.learning.videodownloader.util.FileUtils
@@ -67,7 +68,6 @@ fun DownloadScreen(
     engineError: String?,
     activeDownloads: List<ActiveDownload>,
     onUrlChange: (String) -> Unit,
-    onFetchInfo: () -> Unit,
     onQualitySelect: (DownloadQuality) -> Unit,
     onStartDownload: () -> Unit,
     onCancelDownload: (String) -> Unit,
@@ -75,6 +75,12 @@ fun DownloadScreen(
 ) {
     val clipboard = LocalClipboardManager.current
     val scrollState = rememberScrollState()
+
+    // Match the active download belonging to the currently previewed video
+    val previewActiveDownload = state.metadata?.let { meta ->
+        activeDownloads.firstOrNull { it.url == meta.url }
+    }
+    val otherActiveDownloads = activeDownloads.filterNot { it.id == previewActiveDownload?.id }
 
     Column(
         modifier = modifier
@@ -125,7 +131,7 @@ fun DownloadScreen(
             }
         }
 
-        // URL Input Card
+        // URL Input Card (Single-button flow: auto-fetches info then starts download)
         ElevatedCard(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp)
@@ -164,42 +170,26 @@ fun DownloadScreen(
                     shape = RoundedCornerShape(12.dp)
                 )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                Button(
+                    onClick = onStartDownload,
+                    enabled = engineReady && !state.isFetchingInfo && state.urlInput.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    OutlinedButton(
-                        onClick = onFetchInfo,
-                        enabled = engineReady && !state.isFetchingInfo && state.urlInput.isNotBlank(),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        if (state.isFetchingInfo) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            Icon(
-                                Icons.Default.Search,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (state.isFetchingInfo) "Fetching..." else "Fetch Info")
-                    }
-
-                    Button(
-                        onClick = onStartDownload,
-                        enabled = engineReady && state.urlInput.isNotBlank(),
-                        modifier = Modifier.weight(1f)
-                    ) {
+                    if (state.isFetchingInfo) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(DownloadStage.FETCHING.label)
+                    } else {
                         Icon(
                             Icons.Default.Download,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(8.dp))
                         Text("Download")
                     }
                 }
@@ -218,10 +208,16 @@ fun DownloadScreen(
             }
         }
 
-        // Video Metadata Preview Card
+        // Video Metadata Preview Card with embedded Stage-aware Progress + ETA
         AnimatedVisibility(visible = state.metadata != null) {
             state.metadata?.let { meta ->
-                MetadataPreviewCard(metadata = meta)
+                MetadataPreviewCard(
+                    metadata = meta,
+                    activeDownload = previewActiveDownload,
+                    onCancel = previewActiveDownload?.let { dl ->
+                        { onCancelDownload(dl.id) }
+                    }
+                )
             }
         }
 
@@ -269,15 +265,15 @@ fun DownloadScreen(
             }
         }
 
-        // Quick view of active downloads right on the home screen
-        if (activeDownloads.isNotEmpty()) {
+        // Show any other active downloads not already embedded in the Preview Card
+        if (otherActiveDownloads.isNotEmpty()) {
             Text(
-                text = "Downloading Now (${activeDownloads.size})",
+                text = "Other Active Downloads (${otherActiveDownloads.size})",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.primary
             )
-            activeDownloads.forEach { download ->
+            otherActiveDownloads.forEach { download ->
                 ActiveDownloadCompactCard(
                     download = download,
                     onCancel = { onCancelDownload(download.id) }
@@ -287,7 +283,7 @@ fun DownloadScreen(
 
         // Educational note
         Text(
-            text = "Note: Built for learning Kotlin, Jetpack Compose, Foreground Services, and yt-dlp integration. Save files appear in Downloads/VideoDownloader.",
+            text = "Note: Built for learning Kotlin, Jetpack Compose, Foreground Services, Room, and yt-dlp integration. Saved files appear in Downloads/VideoDownloader.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
@@ -296,7 +292,11 @@ fun DownloadScreen(
 }
 
 @Composable
-private fun MetadataPreviewCard(metadata: VideoMetadata) {
+private fun MetadataPreviewCard(
+    metadata: VideoMetadata,
+    activeDownload: ActiveDownload?,
+    onCancel: (() -> Unit)?
+) {
     ElevatedCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp)
@@ -347,6 +347,96 @@ private fun MetadataPreviewCard(metadata: VideoMetadata) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
+                // Stage-aware progress bar + ETA right inside the preview card
+                if (activeDownload != null) {
+                    Spacer(Modifier.height(6.dp))
+                    HorizontalDivider()
+                    Spacer(Modifier.height(6.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                text = when (activeDownload.stage) {
+                                    DownloadStage.DOWNLOADING ->
+                                        "${activeDownload.stage.label} • ${activeDownload.progressPercent.coerceAtLeast(0)}%"
+                                    else -> activeDownload.stage.label
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                        if (onCancel != null) {
+                            TextButton(onClick = onCancel) {
+                                Text("Cancel", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+
+                    if (activeDownload.progressPercent >= 0) {
+                        LinearProgressIndicator(
+                            progress = { activeDownload.progressPercent / 100f },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                        )
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = buildString {
+                                append(activeDownload.quality.badge)
+                                if (!activeDownload.speedText.isNullOrBlank()) {
+                                    append(" • ")
+                                    append(activeDownload.speedText)
+                                }
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = if (activeDownload.etaSeconds > 0) {
+                                "ETA ${FileUtils.formatDuration(activeDownload.etaSeconds)}"
+                            } else {
+                                when (activeDownload.stage) {
+                                    DownloadStage.DOWNLOADING -> "Calculating ETA..."
+                                    DownloadStage.MERGING,
+                                    DownloadStage.CONVERTING,
+                                    DownloadStage.FINALIZING -> "Almost done..."
+                                    else -> "Starting..."
+                                }
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
             }
         }
     }

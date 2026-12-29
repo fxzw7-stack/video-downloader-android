@@ -181,7 +181,6 @@ private fun VideoDownloaderRoot(
                 engineError = engineError,
                 activeDownloads = activeDownloads,
                 onUrlChange = viewModel::onUrlChanged,
-                onFetchInfo = viewModel::fetchVideoInfo,
                 onQualitySelect = viewModel::onQualitySelected,
                 onStartDownload = viewModel::startDownload,
                 onCancelDownload = viewModel::cancelDownload,

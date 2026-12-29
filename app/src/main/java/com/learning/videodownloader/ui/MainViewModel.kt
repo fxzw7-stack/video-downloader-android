@@ -195,11 +195,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Starts a foreground download using the fetched metadata (or direct URL fallback).
+     * One-click Download flow:
+     * 1. If metadata for this URL isn't loaded yet, fetch it first so the Preview Card appears.
+     * 2. Immediately launch DownloadService so stage-aware progress + ETA appear inside the Preview Card.
      */
     fun startDownload() {
         val state = _uiState.value
-        val targetUrl = state.metadata?.url ?: state.urlInput.trim()
+        val targetUrl = state.urlInput.trim()
         if (targetUrl.isEmpty() || !Patterns.WEB_URL.matcher(targetUrl).matches()) {
             _uiState.update { it.copy(errorMessage = "Please enter a valid video URL.") }
             return
@@ -208,19 +210,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(errorMessage = "Download engine is still initializing...") }
             return
         }
+        if (state.isFetchingInfo) return
 
+        val existingMeta = state.metadata?.takeIf { it.url == targetUrl }
+        if (existingMeta != null) {
+            launchDownloadService(existingMeta, state.selectedQuality)
+            return
+        }
+
+        _uiState.update {
+            it.copy(
+                isFetchingInfo = true,
+                metadata = null,
+                errorMessage = null,
+                statusMessage = null
+            )
+        }
+
+        viewModelScope.launch {
+            try {
+                val info = withContext(Dispatchers.IO) {
+                    YoutubeDL.getInstance().getInfo(targetUrl)
+                }
+                val metadata = VideoMetadata(
+                    url = targetUrl,
+                    title = info.title ?: "Untitled Video",
+                    uploader = info.uploader ?: info.extractor ?: "Unknown source",
+                    durationSeconds = info.duration.toLong(),
+                    thumbnailUrl = info.thumbnail
+                )
+                _uiState.update {
+                    it.copy(isFetchingInfo = false, metadata = metadata)
+                }
+                launchDownloadService(metadata, _uiState.value.selectedQuality)
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isFetchingInfo = false,
+                        errorMessage = e.localizedMessage
+                            ?: "Could not fetch video info. Check the link and try again."
+                    )
+                }
+            }
+        }
+    }
+
+    private fun launchDownloadService(metadata: VideoMetadata, quality: DownloadQuality) {
         DownloadService.startDownload(
             context = getApplication(),
-            url = targetUrl,
-            title = state.metadata?.title ?: "Video Download",
-            uploader = state.metadata?.uploader ?: "",
-            thumbnailUrl = state.metadata?.thumbnailUrl,
-            quality = state.selectedQuality
+            url = metadata.url,
+            title = metadata.title,
+            uploader = metadata.uploader,
+            thumbnailUrl = metadata.thumbnailUrl,
+            quality = quality
         )
 
         _uiState.update {
             it.copy(
-                statusMessage = "Download started in background. Check notifications or History tab.",
+                statusMessage = null,
                 errorMessage = null
             )
         }

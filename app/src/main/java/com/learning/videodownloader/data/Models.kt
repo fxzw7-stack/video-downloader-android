@@ -73,6 +73,18 @@ data class DownloadRecord(
 )
 
 /**
+ * User-friendly stage of an active download lifecycle.
+ */
+enum class DownloadStage(val label: String) {
+    FETCHING("Fetching video info..."),
+    PREPARING("Preparing download..."),
+    DOWNLOADING("Downloading"),
+    MERGING("Merging video & audio..."),
+    CONVERTING("Converting to MP3..."),
+    FINALIZING("Saving file...")
+}
+
+/**
  * Live state for an in-progress download rendered in the UI.
  */
 data class ActiveDownload(
@@ -80,6 +92,9 @@ data class ActiveDownload(
     val url: String,
     val title: String,
     val quality: DownloadQuality,
-    val progressPercent: Int = 0, // 0..100, or -1 if indeterminate
+    val stage: DownloadStage = DownloadStage.PREPARING,
+    val progressPercent: Int = -1, // 0..100, or -1 if indeterminate
+    val etaSeconds: Long = -1L,
+    val speedText: String? = null,
     val statusLine: String = "Preparing download..."
 )

@@ -16,6 +16,7 @@ import com.learning.videodownloader.VideoDownloaderApp
 import com.learning.videodownloader.data.ActiveDownload
 import com.learning.videodownloader.data.DownloadQuality
 import com.learning.videodownloader.data.DownloadRecord
+import com.learning.videodownloader.data.DownloadStage
 import com.learning.videodownloader.data.DownloadStatus
 import com.learning.videodownloader.util.FileUtils
 import com.yausername.youtubedl_android.YoutubeDL
@@ -148,15 +149,37 @@ class DownloadService : Service() {
             ) { progress, etaInSeconds, line ->
                 if (cancelledIds.contains(downloadId)) return@execute
 
-                val percent = progress.toInt().coerceIn(0, 100)
-                val statusText = when {
-                    percent in 1..99 && etaInSeconds > 0 ->
-                        "$percent% • ETA ${FileUtils.formatDuration(etaInSeconds)}"
-                    line.isNotBlank() -> line.take(60)
-                    else -> "$percent% complete"
+                val stage = detectStage(line, progress, quality.isAudioOnly)
+                val speed = extractSpeed(line)
+                val percent = when (stage) {
+                    DownloadStage.DOWNLOADING -> progress.toInt().coerceIn(0, 100)
+                    else -> -1 // Indeterminate bar for preparing / merging / converting / saving
+                }
+                val eta = if (stage == DownloadStage.DOWNLOADING && etaInSeconds > 0) {
+                    etaInSeconds
+                } else {
+                    -1L
                 }
 
-                updateActiveState(downloadId, percent, statusText)
+                val statusText = buildString {
+                    when (stage) {
+                        DownloadStage.DOWNLOADING -> {
+                            append("Downloading $percent%")
+                            if (speed != null) append(" • $speed")
+                            if (eta > 0) append(" • ETA ${FileUtils.formatDuration(eta)}")
+                        }
+                        else -> append(stage.label)
+                    }
+                }
+
+                updateActiveState(
+                    downloadId = downloadId,
+                    stage = stage,
+                    progress = percent,
+                    etaSeconds = eta,
+                    speedText = speed,
+                    statusText = statusText
+                )
                 notificationManager.notify(
                     notifId,
                     buildProgressNotification(downloadId, title, statusText, percent)
@@ -178,6 +201,15 @@ class DownloadService : Service() {
                 showFinishedNotification(notifId + 10000, title, "Download cancelled", isError = false)
                 return
             }
+
+            updateActiveState(
+                downloadId = downloadId,
+                stage = DownloadStage.FINALIZING,
+                progress = -1,
+                etaSeconds = -1L,
+                speedText = null,
+                statusText = DownloadStage.FINALIZING.label
+            )
 
             // Last non-blank line from `--print after_move:filepath` is the saved file path
             val savedPath = response.out
@@ -254,17 +286,57 @@ class DownloadService : Service() {
         } catch (e: Exception) {
             Log.w(TAG, "Could not destroy process $downloadId", e)
         }
-        updateActiveState(downloadId, -1, "Cancelling...")
+        updateActiveState(
+            downloadId = downloadId,
+            stage = DownloadStage.FINALIZING,
+            progress = -1,
+            etaSeconds = -1L,
+            speedText = null,
+            statusText = "Cancelling..."
+        )
     }
 
-    private fun updateActiveState(downloadId: String, progress: Int, statusText: String) {
+    private fun updateActiveState(
+        downloadId: String,
+        stage: DownloadStage,
+        progress: Int,
+        etaSeconds: Long,
+        speedText: String?,
+        statusText: String
+    ) {
         _activeDownloads.update { list ->
             list.map { item ->
                 if (item.id == downloadId) {
-                    item.copy(progressPercent = progress, statusLine = statusText)
+                    item.copy(
+                        stage = stage,
+                        progressPercent = progress,
+                        etaSeconds = etaSeconds,
+                        speedText = speedText,
+                        statusLine = statusText
+                    )
                 } else item
             }
         }
+    }
+
+    private fun detectStage(line: String, progress: Float, isAudioOnly: Boolean): DownloadStage {
+        val lower = line.lowercase()
+        return when {
+            lower.contains("[extractaudio]") -> DownloadStage.CONVERTING
+            lower.contains("[merger]") || lower.contains("merging formats") ->
+                if (isAudioOnly) DownloadStage.CONVERTING else DownloadStage.MERGING
+            lower.contains("[ffmpeg]") ->
+                if (isAudioOnly) DownloadStage.CONVERTING else DownloadStage.MERGING
+            lower.contains("[movefiles]") || lower.contains("after_move") -> DownloadStage.FINALIZING
+            progress > 0f || lower.contains("[download]") && lower.contains("%") ->
+                DownloadStage.DOWNLOADING
+            else -> DownloadStage.PREPARING
+        }
+    }
+
+    private fun extractSpeed(line: String): String? {
+        val match = SPEED_REGEX.find(line) ?: return null
+        return match.groupValues.getOrNull(1)?.takeIf { it.isNotBlank() }
     }
 
     private fun buildProgressNotification(
@@ -340,6 +412,7 @@ class DownloadService : Service() {
 
     companion object {
         private const val TAG = "DownloadService"
+        private val SPEED_REGEX = Regex("""at\s+([0-9.]+\s*[KMG]?i?B/s)""", RegexOption.IGNORE_CASE)
 
         const val ACTION_START_DOWNLOAD = "com.learning.videodownloader.START_DOWNLOAD"
         const val ACTION_CANCEL_DOWNLOAD = "com.learning.videodownloader.CANCEL_DOWNLOAD"
