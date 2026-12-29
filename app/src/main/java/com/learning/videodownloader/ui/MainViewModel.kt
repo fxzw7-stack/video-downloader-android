@@ -49,7 +49,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow(DownloadScreenState())
     val uiState: StateFlow<DownloadScreenState> = _uiState.asStateFlow()
 
+    // Holds a shared URL when the app cold-starts before yt-dlp finishes initializing
+    private var pendingAutoFetchUrl: String? = null
+
+    init {
+        viewModelScope.launch {
+            engineReady.collect { ready ->
+                if (ready) {
+                    val queuedUrl = pendingAutoFetchUrl
+                    if (queuedUrl != null && _uiState.value.urlInput == queuedUrl) {
+                        pendingAutoFetchUrl = null
+                        fetchVideoInfo()
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Called when a URL arrives via Android's Share Sheet (ACTION_SEND).
+     */
+    fun handleSharedUrl(url: String) {
+        val cleaned = url.trim()
+        if (cleaned.isEmpty()) return
+        _uiState.update {
+            it.copy(
+                urlInput = cleaned,
+                metadata = null,
+                errorMessage = null,
+                statusMessage = "Link received from Share Sheet"
+            )
+        }
+        if (engineReady.value) {
+            pendingAutoFetchUrl = null
+            fetchVideoInfo()
+        } else {
+            pendingAutoFetchUrl = cleaned
+        }
+    }
+
     fun onUrlChanged(newUrl: String) {
+        pendingAutoFetchUrl = null
         _uiState.update {
             it.copy(
                 urlInput = newUrl,

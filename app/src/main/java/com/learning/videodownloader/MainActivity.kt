@@ -1,9 +1,11 @@
 package com.learning.videodownloader
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.util.Patterns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,9 +27,11 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -41,6 +45,8 @@ import com.learning.videodownloader.ui.theme.VideoDownloaderTheme
 
 class MainActivity : ComponentActivity() {
 
+    private var pendingSharedUrl by mutableStateOf<String?>(null)
+
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { /* Permission result handled gracefully; downloads still run either way. */ }
@@ -48,11 +54,32 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestNotificationPermissionIfNeeded()
+        handleShareIntent(intent)
 
         setContent {
             VideoDownloaderTheme {
-                VideoDownloaderRoot()
+                VideoDownloaderRoot(
+                    sharedUrl = pendingSharedUrl,
+                    onSharedUrlConsumed = { pendingSharedUrl = null }
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShareIntent(intent)
+    }
+
+    private fun handleShareIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        if (intent.type?.startsWith("text/") != true) return
+
+        val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
+        val matcher = Patterns.WEB_URL.matcher(sharedText)
+        if (matcher.find()) {
+            pendingSharedUrl = matcher.group()
         }
     }
 
@@ -71,7 +98,11 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun VideoDownloaderRoot(viewModel: MainViewModel = viewModel()) {
+private fun VideoDownloaderRoot(
+    sharedUrl: String? = null,
+    onSharedUrlConsumed: () -> Unit = {},
+    viewModel: MainViewModel = viewModel()
+) {
     val uiState by viewModel.uiState.collectAsState()
     val engineReady by viewModel.engineReady.collectAsState()
     val engineError by viewModel.engineError.collectAsState()
@@ -79,6 +110,14 @@ private fun VideoDownloaderRoot(viewModel: MainViewModel = viewModel()) {
     val historyRecords by viewModel.historyRecords.collectAsState()
 
     var selectedTab by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(sharedUrl) {
+        if (!sharedUrl.isNullOrBlank()) {
+            selectedTab = 0
+            viewModel.handleSharedUrl(sharedUrl)
+            onSharedUrlConsumed()
+        }
+    }
 
     Scaffold(
         topBar = {
