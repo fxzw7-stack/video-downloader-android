@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Video Downloader</string>
+    <string name="notification_channel_name">Video Downloads</string>
+    <string name="notification_channel_desc">Shows download progress and completion alerts</string>
+</resources>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Public Downloads/VideoDownloader folder -->
+    <external-path
+        name="downloads"
+        path="Download/VideoDownloader/" />
+    <!-- Fallback for app-specific external files -->
+    <external-files-path
+        name="app_downloads"
+        path="Download/" />
+</paths>
