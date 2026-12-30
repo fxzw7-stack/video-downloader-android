@@ -125,11 +125,15 @@ class DownloadService : Service() {
         val outputDir = FileUtils.getDownloadDirectory(this)
         val historyStore = VideoDownloaderApp.instance.historyStore
 
-        // Capture the final file path printed by yt-dlp via `--print after_move:filepath`
+        // Capture the final file path printed by yt-dlp via `--print after_move:filepath`.
+        // IMPORTANT: `--print` enables quiet mode in yt-dlp, which hides progress/ETA lines
+        // unless `--progress` and `--newline` are explicitly enabled.
         val request = YoutubeDLRequest(url).apply {
             addOption("-o", "${outputDir.absolutePath}/%(title).80s [%(id)s].%(ext)s")
             addOption("--no-playlist")
             addOption("--restrict-filenames")
+            addOption("--progress")
+            addOption("--newline")
             addOption("--print", "after_move:filepath")
             addOption("-f", quality.toFormatSelector())
 
@@ -149,14 +153,16 @@ class DownloadService : Service() {
             ) { progress, etaInSeconds, line ->
                 if (cancelledIds.contains(downloadId)) return@execute
 
-                val stage = detectStage(line, progress, quality.isAudioOnly)
+                val parsedPercent = if (progress > 0f) progress else extractPercent(line)
+                val stage = detectStage(line, parsedPercent, quality.isAudioOnly)
                 val speed = extractSpeed(line)
                 val percent = when (stage) {
-                    DownloadStage.DOWNLOADING -> progress.toInt().coerceIn(0, 100)
+                    DownloadStage.DOWNLOADING -> parsedPercent.toInt().coerceIn(0, 100)
                     else -> -1 // Indeterminate bar for preparing / merging / converting / saving
                 }
-                val eta = if (stage == DownloadStage.DOWNLOADING && etaInSeconds > 0) {
-                    etaInSeconds
+                val parsedEta = if (etaInSeconds > 0L) etaInSeconds else extractEtaSeconds(line)
+                val eta = if (stage == DownloadStage.DOWNLOADING && parsedEta > 0L) {
+                    parsedEta
                 } else {
                     -1L
                 }
@@ -339,6 +345,22 @@ class DownloadService : Service() {
         return match.groupValues.getOrNull(1)?.takeIf { it.isNotBlank() }
     }
 
+    private fun extractPercent(line: String): Float {
+        val match = PERCENT_REGEX.find(line) ?: return -1f
+        return match.groupValues.getOrNull(1)?.toFloatOrNull() ?: -1f
+    }
+
+    private fun extractEtaSeconds(line: String): Long {
+        val match = ETA_REGEX.find(line) ?: return -1L
+        val raw = match.groupValues.getOrNull(1) ?: return -1L
+        val parts = raw.split(":").mapNotNull { it.toLongOrNull() }
+        return when (parts.size) {
+            2 -> parts[0] * 60 + parts[1]
+            3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
+            else -> -1L
+        }
+    }
+
     private fun buildProgressNotification(
         downloadId: String,
         title: String,
@@ -413,6 +435,8 @@ class DownloadService : Service() {
     companion object {
         private const val TAG = "DownloadService"
         private val SPEED_REGEX = Regex("""at\s+([0-9.]+\s*[KMG]?i?B/s)""", RegexOption.IGNORE_CASE)
+        private val PERCENT_REGEX = Regex("""\[download]\s+([0-9]+(?:\.[0-9]+)?)%""", RegexOption.IGNORE_CASE)
+        private val ETA_REGEX = Regex("""ETA\s+([0-9]+:[0-9]{2}(?::[0-9]{2})?)""", RegexOption.IGNORE_CASE)
 
         const val ACTION_START_DOWNLOAD = "com.learning.videodownloader.START_DOWNLOAD"
         const val ACTION_CANCEL_DOWNLOAD = "com.learning.videodownloader.CANCEL_DOWNLOAD"
